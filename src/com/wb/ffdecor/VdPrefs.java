@@ -21,9 +21,11 @@ public final class VdPrefs {
     private static final String KEY_PORTRAIT_W = "portrait_width_px";
     private static final String KEY_PINNED = "pinned_pkgs";
     private static final String KEY_RECENT = "recent_pkgs";
+    private static final String KEY_SENSITIVE = "sensitive_pkgs";
     private static final int MAX_RECENT = 9;
 
     private final SharedPreferences mSp;
+    private List<String> mSensitiveCache;
 
     public VdPrefs(Context ctx) {
         SharedPreferences sp = null;
@@ -43,6 +45,7 @@ public final class VdPrefs {
             }
         }
         mSp = sp;
+        mSensitiveCache = readList(KEY_SENSITIVE);
     }
 
     public boolean isTriggerOnRight() {
@@ -117,6 +120,72 @@ public final class VdPrefs {
             list.remove(list.size() - 1);
         }
         writeList(KEY_RECENT, list);
+    }
+
+    public List<String> getSensitivePkgs() {
+        return new ArrayList<String>(mSensitiveCache);
+    }
+
+    public boolean isSensitivePkg(String pkg) {
+        return pkg != null && mSensitiveCache.contains(pkg);
+    }
+
+    /** Adds or removes pkg from the Android 11 tapjacking auto-hide whitelist. */
+    public boolean toggleSensitivePkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        List<String> list = new ArrayList<String>(mSensitiveCache);
+        boolean added;
+        if (list.contains(pkg)) {
+            list.remove(pkg);
+            added = false;
+        } else {
+            list.add(0, pkg);
+            added = true;
+        }
+        mSensitiveCache = list;
+        writeList(KEY_SENSITIVE, list);
+        return added;
+    }
+
+    /** Ensures pkg is present in the Android 11 auto-hide whitelist. */
+    public boolean addSensitivePkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (mSensitiveCache.contains(pkg)) return false;
+        List<String> list = new ArrayList<String>(mSensitiveCache);
+        list.add(0, pkg);
+        mSensitiveCache = list;
+        writeList(KEY_SENSITIVE, list);
+        return true;
+    }
+
+    /** Fast zero-allocation check used by VdSensitiveGuard on every poll tick. */
+    public boolean matchesSensitive(String descLower) {
+        List<String> list = mSensitiveCache;
+        if (list == null || list.isEmpty() || descLower == null || descLower.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            String pkg = list.get(i);
+            if (!pkg.isEmpty() && descLower.contains(pkg.toLowerCase())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns a sorted copy for shield config mode: selected apps first, then rest. */
+    public List<AppEntry> sortForShieldMode(List<AppEntry> raw) {
+        List<AppEntry> out = new ArrayList<AppEntry>(raw.size());
+        List<String> sens = mSensitiveCache;
+        for (int i = 0; i < sens.size(); i++) {
+            AppEntry e = findByPkg(raw, sens.get(i));
+            if (e != null && !out.contains(e)) out.add(e);
+        }
+        for (int i = 0; i < raw.size(); i++) {
+            AppEntry e = raw.get(i);
+            if (!out.contains(e)) out.add(e);
+        }
+        return out;
     }
 
     /** Returns a sorted copy: Pinned first -> Recent next -> remaining alphabetical items. */

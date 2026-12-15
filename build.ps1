@@ -86,7 +86,7 @@ $ClassFiles = @(Get-ChildItem -Path $ComDir -Recurse -Filter "*.class" | Select-
 if ($ClassFiles.Count -eq 0) { throw "No compiled module classes found under $ComDir" }
 
 Write-Host "> d8 ($($ClassFiles.Count) classes)"
-& $D8 --lib $Aj --min-api 34 --output $DexDir @ClassFiles
+& $D8 --lib $Aj --min-api 30 --output $DexDir @ClassFiles
 if ($LASTEXITCODE -ne 0) { throw "d8 failed ($LASTEXITCODE)" }
 
 $BaseApk = Join-Path $BuildDir "base.apk"
@@ -96,7 +96,7 @@ Write-Host "> aapt2 link"
     -I $Aj `
     --manifest (Join-Path $Here "AndroidManifest.xml") `
     -A (Join-Path $Here "assets") `
-    --min-sdk-version 34 `
+    --min-sdk-version 30 `
     --target-sdk-version 34 `
     --version-code 2 `
     --version-name "2.0"

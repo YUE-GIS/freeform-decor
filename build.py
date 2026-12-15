@@ -117,11 +117,11 @@ def main():
     if IS_WIN:
         def q(p):
             return '"%s"' % p
-        d8_cmd = " ".join([q(d8_bin), "--lib", q(aj), "--min-api", "34",
+        d8_cmd = " ".join([q(d8_bin), "--lib", q(aj), "--min-api", "30",
                            "--output", q(dexdir)] + [q(c) for c in class_files])
         run(d8_cmd, shell=True)
     else:
-        run([d8_bin, "--lib", aj, "--min-api", "34", "--output", dexdir] + class_files)
+        run([d8_bin, "--lib", aj, "--min-api", "30", "--output", dexdir] + class_files)
 
     base = os.path.join(build_dir, "base.apk")
     run([aapt2, "link",
@@ -129,7 +129,7 @@ def main():
          "-I", aj,
          "--manifest", os.path.join(HERE, "AndroidManifest.xml"),
          "-A", os.path.join(HERE, "assets"),
-         "--min-sdk-version", "34",
+         "--min-sdk-version", "30",
          "--target-sdk-version", "34",
          "--version-code", "2",
          "--version-name", "2.0"])

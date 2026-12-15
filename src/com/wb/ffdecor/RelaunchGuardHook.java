@@ -42,6 +42,9 @@ final class RelaunchGuardHook extends XC_MethodHook {
 
             if (onOurVd) {
                 if (taskId > 0) {
+                    if (SystemServerHook.sActiveVdTasks.size() > 64) {
+                        SystemServerHook.sActiveVdTasks.clear();
+                    }
                     SystemServerHook.sActiveVdTasks.put(taskId, Boolean.TRUE);
                     SystemServerHook.sReturningVdTasks.remove(taskId);
                 }

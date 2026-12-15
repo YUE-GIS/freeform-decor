@@ -42,13 +42,18 @@ public class VdManager implements SideTrigger.Callback, Runnable {
 
     private Object mAtm;
     private Method mGetTasks;
+    private int mGetTasksArity;
     private Method mRemoveTask;
     private Method mMoveRootTaskToDisplay;
+    private Method mMoveStackToDisplay;
     private Method mSetFocusedRootTask;
+    private Method mSetFocusedStack;
+    private Method mSetFocusedTask;
     private Method mFocusTopTask;
     private Method mStartFromRecents;
     private Object mIwm;
     private Method mSetImePolicy;
+    private Method mSetShouldShowIme;
     private Method mSetRemoveContentMode;
     private int mRemoveModeMoveToPrimary = 1;
     private Object mWindowOrganizer;
@@ -61,7 +66,9 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     private ImeWatcher mImeWatcher;
     private VdScreenReceiver mScreenReceiver;
     private VdDisplayListener mDisplayListener;
+    private VdSensitiveGuard mSensitiveGuard;
     private boolean mLockHidden;
+    private boolean mSecurityHidden;
     private volatile boolean mPickerOpen;
     private volatile int mActiveBackVdId;
     private long mLastInsideTouchAt;
@@ -85,8 +92,8 @@ public class VdManager implements SideTrigger.Callback, Runnable {
                 | displayFlag("VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY", 8)
                 | displayFlag("VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH", 64)
                 | displayFlag("VIRTUAL_DISPLAY_FLAG_TRUSTED", 1024)
-                | displayFlag("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP", 2048)
-                | displayFlag("VIRTUAL_DISPLAY_FLAG_OWN_FOCUS", 16384);
+                | optionalDisplayFlag("VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP")
+                | optionalDisplayFlag("VIRTUAL_DISPLAY_FLAG_OWN_FOCUS");
     }
 
     public static synchronized VdManager start(Context ctx) {
@@ -109,24 +116,47 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     private boolean bind() {
         try {
             mAtm = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-            mGetTasks = mAtm.getClass().getMethod("getTasks",
-                    int.class, boolean.class, boolean.class, int.class);
-            mRemoveTask = mAtm.getClass().getMethod("removeTask", int.class);
-            mMoveRootTaskToDisplay = mAtm.getClass().getMethod("moveRootTaskToDisplay",
-                    int.class, int.class);
+            Class<?> atmCls = mAtm.getClass();
+            bindGetTasks(atmCls);
             try {
-                mSetFocusedRootTask = mAtm.getClass().getMethod("setFocusedRootTask", int.class);
+                mRemoveTask = atmCls.getMethod("removeTask", int.class);
             } catch (Throwable ignored) { }
             try {
-                mFocusTopTask = mAtm.getClass().getMethod("focusTopTask", int.class);
+                mMoveRootTaskToDisplay = atmCls.getMethod("moveRootTaskToDisplay", int.class, int.class);
+            } catch (Throwable ignored) { }
+            if (mMoveRootTaskToDisplay == null) {
+                try {
+                    mMoveStackToDisplay = atmCls.getMethod("moveStackToDisplay", int.class, int.class);
+                } catch (Throwable ignored) { }
+            }
+            try {
+                mSetFocusedRootTask = atmCls.getMethod("setFocusedRootTask", int.class);
+            } catch (Throwable ignored) { }
+            if (mSetFocusedRootTask == null) {
+                try {
+                    mSetFocusedStack = atmCls.getMethod("setFocusedStack", int.class);
+                } catch (Throwable ignored) { }
+            }
+            try {
+                mSetFocusedTask = atmCls.getMethod("setFocusedTask", int.class);
             } catch (Throwable ignored) { }
             try {
-                mStartFromRecents = mAtm.getClass().getMethod("startActivityFromRecents",
+                mFocusTopTask = atmCls.getMethod("focusTopTask", int.class);
+            } catch (Throwable ignored) { }
+            try {
+                mStartFromRecents = atmCls.getMethod("startActivityFromRecents",
                         int.class, android.os.Bundle.class);
             } catch (Throwable ignored) { }
             Class<?> wmg = Class.forName("android.view.WindowManagerGlobal");
             mIwm = wmg.getMethod("getWindowManagerService").invoke(null);
-            mSetImePolicy = mIwm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
+            try {
+                mSetImePolicy = mIwm.getClass().getMethod("setDisplayImePolicy", int.class, int.class);
+            } catch (Throwable ignored) { }
+            if (mSetImePolicy == null) {
+                try {
+                    mSetShouldShowIme = mIwm.getClass().getMethod("setShouldShowIme", int.class, boolean.class);
+                } catch (Throwable ignored) { }
+            }
             try {
                 mSetRemoveContentMode = mIwm.getClass().getMethod("setRemoveContentMode", int.class, int.class);
                 Field f = WindowManager.class.getDeclaredField("REMOVE_CONTENT_MODE_MOVE_TO_PRIMARY");
@@ -141,11 +171,72 @@ public class VdManager implements SideTrigger.Callback, Runnable {
                 mApplyTransaction = woCls.getMethod("applyTransaction", mWctClass);
                 mWctReorder = mWctClass.getMethod("reorder", tokenCls, boolean.class);
             } catch (Throwable ignored) { }
-            return mDm != null && mWm != null && mInput != null;
+            Log.i(TAG, "bind ok: getTasks=" + mGetTasksArity
+                    + " move=" + (mMoveRootTaskToDisplay != null ? "rootTask"
+                    : (mMoveStackToDisplay != null ? "stack" : "none"))
+                    + " ime=" + (mSetImePolicy != null ? "policy"
+                    : (mSetShouldShowIme != null ? "shouldShowIme" : "none"))
+                    + " wctReorder=" + (mWctReorder != null)
+                    + " setFocusedTask=" + (mSetFocusedTask != null));
+            return mDm != null && mWm != null && mInput != null && mGetTasks != null;
         } catch (Throwable e) {
             Log.e(TAG, "VdManager.bind failed: " + e, e);
             return false;
         }
+    }
+
+    private void bindGetTasks(Class<?> atmCls) {
+        Class<?>[][] sigs = {
+                {int.class, boolean.class, boolean.class, int.class},
+                {int.class, boolean.class, boolean.class},
+                {int.class, boolean.class},
+                {int.class},
+        };
+        for (int i = 0; i < sigs.length; i++) {
+            try {
+                mGetTasks = atmCls.getMethod("getTasks", sigs[i]);
+                mGetTasksArity = sigs[i].length;
+                return;
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    private List<?> queryTasks(int max, int displayId) {
+        if (mGetTasks == null) return null;
+        try {
+            if (mGetTasksArity == 4) {
+                return (List<?>) mGetTasks.invoke(mAtm, max, false, false, displayId);
+            } else if (mGetTasksArity == 3) {
+                return (List<?>) mGetTasks.invoke(mAtm, max, false, false);
+            } else if (mGetTasksArity == 2) {
+                return (List<?>) mGetTasks.invoke(mAtm, max, false);
+            } else if (mGetTasksArity == 1) {
+                return (List<?>) mGetTasks.invoke(mAtm, max);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "queryTasks failed: " + e);
+        }
+        return null;
+    }
+
+    private int moveIdForTask(Object t) {
+        if (mMoveRootTaskToDisplay == null && mMoveStackToDisplay != null) {
+            int sid = intField(t, "stackId", -1);
+            if (sid > 0) return sid;
+        }
+        return intField(t, "taskId", -1);
+    }
+
+    private boolean isTaskVisible(Object t) {
+        try {
+            Object v = field(t, "isVisible");
+            if (v instanceof Boolean) return ((Boolean) v).booleanValue();
+        } catch (Throwable ignored) { }
+        try {
+            Object v = field(t, "isRunning");
+            if (v instanceof Boolean) return ((Boolean) v).booleanValue();
+        } catch (Throwable ignored) { }
+        return intField(t, "numActivities", 0) > 0;
     }
 
     void initTriggerOnMain() {
@@ -157,7 +248,6 @@ public class VdManager implements SideTrigger.Callback, Runnable {
         mTrigger.show();
 
         mImeWatcher = new ImeWatcher(mCtx, mWm, this);
-        mImeWatcher.attach();
 
         try {
             mDisplayListener = new VdDisplayListener(this);
@@ -181,6 +271,15 @@ public class VdManager implements SideTrigger.Callback, Runnable {
         } catch (Throwable e) {
             Log.w(TAG, "registerReceiver(screen) failed: " + e);
         }
+
+        if (android.os.Build.VERSION.SDK_INT < 31) {
+            mSensitiveGuard = new VdSensitiveGuard(this, mHandler);
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    mCtx.getSystemService(Context.POWER_SERVICE);
+            if (pm == null || pm.isInteractive()) {
+                mSensitiveGuard.start();
+            }
+        }
     }
 
     WindowManager wm() {
@@ -203,6 +302,7 @@ public class VdManager implements SideTrigger.Callback, Runnable {
 
     @Override
     public void onSideTriggerOpen() {
+        if (mSensitiveGuard != null && !mLockHidden) mSensitiveGuard.start();
         togglePicker();
     }
 
@@ -222,15 +322,84 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     void setLockHidden(boolean hidden) {
         if (mLockHidden == hidden) return;
         mLockHidden = hidden;
+        if (mSensitiveGuard != null) {
+            if (hidden) mSensitiveGuard.pause();
+            else mSensitiveGuard.start();
+        }
+        applyOverlayVisibility();
+    }
+
+    void setSecurityHidden(boolean hidden) {
+        if (mSecurityHidden == hidden) return;
+        mSecurityHidden = hidden;
+        applyOverlayVisibility();
+    }
+
+    private void applyOverlayVisibility() {
+        boolean hidden = mLockHidden || mSecurityHidden;
         if (hidden) {
             hidePickerIfOpen();
         }
         if (mTrigger != null) {
             mTrigger.setLockHidden(hidden);
         }
+        if (mImeWatcher != null) {
+            mImeWatcher.setLockHidden(hidden);
+        }
         for (int i = 0; i < mWindows.size(); i++) {
             mWindows.get(i).setLockHidden(hidden);
         }
+    }
+
+    /** Android 11: adds the current foreground non-home Display 0 app to the auto-hide whitelist. */
+    String shieldForegroundApp() {
+        try {
+            List<?> tasks = queryTasks(10, 0);
+            if (tasks == null) return null;
+            for (int i = 0; i < tasks.size(); i++) {
+                Object t = tasks.get(i);
+                if (intField(t, "displayId", -1) != 0) continue;
+                if (!isTaskVisible(t)) continue;
+                if (isHome(t)) return null;
+                ComponentName top = (ComponentName) field(t, "topActivity");
+                String pkg = top == null ? null : top.getPackageName();
+                if (pkg == null || pkg.isEmpty() || "com.android.systemui".equals(pkg)) continue;
+                mPrefs.addSensitivePkg(pkg);
+                Log.i(TAG, "api30-shield-add-fg pkg=" + pkg);
+                return pkg;
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "shieldForegroundApp failed: " + e);
+        }
+        return null;
+    }
+
+    String topDisplay0TaskDesc() {
+        try {
+            List<?> tasks = queryTasks(8, 0);
+            if (tasks == null) return "";
+            for (int i = 0; i < tasks.size(); i++) {
+                Object t = tasks.get(i);
+                if (intField(t, "displayId", -1) != 0) continue;
+                if (!isTaskVisible(t)) continue;
+                StringBuilder sb = new StringBuilder();
+                try {
+                    Object top = field(t, "topActivity");
+                    if (top instanceof ComponentName) {
+                        sb.append(((ComponentName) top).flattenToShortString());
+                    }
+                } catch (Throwable ignored) { }
+                try {
+                    Object base = field(t, "baseActivity");
+                    if (base instanceof ComponentName) {
+                        if (sb.length() > 0) sb.append('|');
+                        sb.append(((ComponentName) base).flattenToShortString());
+                    }
+                } catch (Throwable ignored) { }
+                return sb.toString();
+            }
+        } catch (Throwable ignored) { }
+        return "";
     }
 
     void onVirtualDisplayChanged(int displayId) {
@@ -414,6 +583,7 @@ public class VdManager implements SideTrigger.Callback, Runnable {
             return;
         }
         mWindows.add(win);
+        if (mImeWatcher != null) mImeWatcher.attach();
         win.show();
         markWindowFocusedForBack(win);
 
@@ -424,7 +594,7 @@ public class VdManager implements SideTrigger.Callback, Runnable {
                 win.destroy(false);
                 return;
             }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ActivityOptions opts = ActivityOptions.makeBasic();
             opts.setLaunchDisplayId(win.displayId());
             mCtx.startActivity(intent, opts.toBundle());
@@ -440,19 +610,31 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     /** Pulls the currently focused non-home fullscreen app on display 0 into a floating window. */
     public void pullForegroundApp() {
         try {
-            List<?> tasks = (List<?>) mGetTasks.invoke(mAtm, 20, false, false, 0);
+            List<?> tasks = queryTasks(20, 0);
             if (tasks == null) return;
             for (int i = 0; i < tasks.size(); i++) {
                 Object t = tasks.get(i);
                 int did = intField(t, "displayId", -1);
                 if (did != 0) continue;
-                if (!Boolean.TRUE.equals(field(t, "isVisible"))) continue;
+                if (!isTaskVisible(t)) continue;
                 if (isHome(t)) continue;
 
-                int taskId = intField(t, "taskId", -1);
+                int moveId = moveIdForTask(t);
                 ComponentName top = (ComponentName) field(t, "topActivity");
                 String pkg = top == null ? null : top.getPackageName();
-                if (taskId <= 0 || pkg == null || "com.android.systemui".equals(pkg)) continue;
+                if (moveId <= 0 || pkg == null || "com.android.systemui".equals(pkg)) continue;
+
+                // Identify the task sitting underneath on Display 0 (needed on Android 11 to avoid black backdrop)
+                int belowTaskId = -1;
+                boolean belowIsHome = false;
+                for (int j = i + 1; j < tasks.size(); j++) {
+                    Object bt = tasks.get(j);
+                    if (intField(bt, "displayId", -1) != 0) continue;
+                    if (moveIdForTask(bt) == moveId) continue;
+                    belowTaskId = intField(bt, "taskId", -1);
+                    belowIsHome = isHome(bt);
+                    break;
+                }
 
                 enforceWindowLimit();
                 int offset = mWindows.size() * dp(28);
@@ -468,14 +650,25 @@ public class VdManager implements SideTrigger.Callback, Runnable {
                     return;
                 }
                 mWindows.add(win);
+                if (mImeWatcher != null) mImeWatcher.attach();
                 win.showHiddenForShrink();
                 markWindowFocusedForBack(win);
-                // Move task onto VD after UNKNOWN -> ON (60ms), then shrink smoothly from fullscreen (115ms)
-                mHandler.postDelayed(new VdDeferredMove(this, taskId, win.displayId()), 60L);
-                mHandler.postDelayed(new VdShrinkInRunner(win), 115L);
+                if (mMoveRootTaskToDisplay == null && mMoveStackToDisplay != null) {
+                    // Android 11: wake Display 0's backdrop FIRST so moving the app stack
+                    // onto the VirtualDisplay never exposes an empty black Display 0 frame.
+                    wakeMainDisplayBackdrop(belowTaskId, belowIsHome);
+                    mHandler.postDelayed(
+                            new VdDeferredMove(this, win, moveId, win.displayId(), -1, false), 70L);
+                    mHandler.postDelayed(new VdShrinkInRunner(win), 135L);
+                } else {
+                    // Android 12+: Move task onto VD after UNKNOWN -> ON (60ms), then shrink smoothly (115ms)
+                    mHandler.postDelayed(
+                            new VdDeferredMove(this, win, moveId, win.displayId(), belowTaskId, belowIsHome), 60L);
+                    mHandler.postDelayed(new VdShrinkInRunner(win), 115L);
+                }
                 mPrefs.recordRecent(pkg);
-                Log.i(TAG, "pullForegroundApp scheduled taskId=" + taskId + " pkg=" + pkg
-                        + " -> displayId=" + win.displayId());
+                Log.i(TAG, "pullForegroundApp scheduled id=" + moveId + " pkg=" + pkg
+                        + " below=" + belowTaskId + " -> displayId=" + win.displayId());
                 ensureWatcher();
                 return;
             }
@@ -485,10 +678,40 @@ public class VdManager implements SideTrigger.Callback, Runnable {
         }
     }
 
-    void execMoveTaskToDisplay(int taskId, int displayId) {
+    void execPullMoveToDisplay(int moveId, int displayId, int belowTaskId, boolean belowIsHome) {
+        execMoveTaskToDisplay(moveId, displayId);
+    }
+
+    private void wakeMainDisplayBackdrop(int belowTaskId, boolean belowIsHome) {
         try {
-            mMoveRootTaskToDisplay.invoke(mAtm, taskId, displayId);
-            Log.i(TAG, "execMoveTaskToDisplay taskId=" + taskId + " -> displayId=" + displayId);
+            ActivityOptions opts = ActivityOptions.makeBasic();
+            opts.setLaunchDisplayId(0);
+            if (belowTaskId > 0 && !belowIsHome && mStartFromRecents != null) {
+                mStartFromRecents.invoke(mAtm, belowTaskId, opts.toBundle());
+                Log.i(TAG, "api30-wake-backdrop taskId=" + belowTaskId);
+                return;
+            }
+            Intent home = new Intent(Intent.ACTION_MAIN);
+            home.addCategory(Intent.CATEGORY_HOME);
+            home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            mCtx.startActivity(home, opts.toBundle());
+            Log.i(TAG, "api30-wake-backdrop home");
+        } catch (Throwable e) {
+            Log.w(TAG, "wakeMainDisplayBackdrop failed: " + e);
+        }
+    }
+
+    void execMoveTaskToDisplay(int id, int displayId) {
+        try {
+            if (mMoveRootTaskToDisplay != null) {
+                mMoveRootTaskToDisplay.invoke(mAtm, id, displayId);
+            } else if (mMoveStackToDisplay != null) {
+                mMoveStackToDisplay.invoke(mAtm, id, displayId);
+            } else {
+                Log.w(TAG, "execMoveTaskToDisplay: no move API available");
+                return;
+            }
+            Log.i(TAG, "execMoveTaskToDisplay id=" + id + " -> displayId=" + displayId);
         } catch (Throwable e) {
             Log.e(TAG, "execMoveTaskToDisplay failed: " + e, e);
         }
@@ -501,14 +724,24 @@ public class VdManager implements SideTrigger.Callback, Runnable {
         }
     }
 
+    public void expandTopWindow() {
+        if (mWindows.isEmpty()) return;
+        mWindows.get(mWindows.size() - 1).expandToFullscreen();
+    }
+
     // --------------------------------------------------- display / task helpers
 
     void applyImeFallbackPolicy(int displayId) {
         try {
-            // 1 = WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY (show keyboard on main screen)
-            mSetImePolicy.invoke(mIwm, displayId, 1);
+            if (mSetImePolicy != null) {
+                // 1 = WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY (show keyboard on main screen)
+                mSetImePolicy.invoke(mIwm, displayId, 1);
+            } else if (mSetShouldShowIme != null) {
+                // Android 11: false = fall back to primary display for IME
+                mSetShouldShowIme.invoke(mIwm, displayId, Boolean.FALSE);
+            }
         } catch (Throwable e) {
-            Log.w(TAG, "setDisplayImePolicy failed: " + e);
+            Log.w(TAG, "applyImeFallbackPolicy failed: " + e);
         }
         try {
             if (mSetRemoveContentMode != null) {
@@ -530,36 +763,50 @@ public class VdManager implements SideTrigger.Callback, Runnable {
             // Capture Display 0's current top visible task before moving anything
             Object prevTopToken = null;
             int prevTopTaskId = -1;
-            List<?> mainTasks = (List<?>) mGetTasks.invoke(mAtm, 10, false, false, 0);
+            int prevTopFocusId = -1;
+            List<?> mainTasks = queryTasks(10, 0);
             if (mainTasks != null) {
                 for (int i = 0; i < mainTasks.size(); i++) {
                     Object t = mainTasks.get(i);
                     if (intField(t, "displayId", -1) != 0) continue;
-                    if (Boolean.TRUE.equals(field(t, "isVisible"))) {
-                        prevTopToken = field(t, "token");
+                    if (isTaskVisible(t)) {
+                        try { prevTopToken = field(t, "token"); } catch (Throwable ignored) { }
                         prevTopTaskId = intField(t, "taskId", -1);
+                        prevTopFocusId = moveIdForTask(t);
                         break;
                     }
                 }
             }
 
-            List<?> vdTasks = (List<?>) mGetTasks.invoke(mAtm, 20, false, false, vdId);
+            List<?> vdTasks = queryTasks(20, vdId);
             if (vdTasks == null || vdTasks.isEmpty()) return;
 
             List<Object> movedTokens = new ArrayList<Object>();
+            List<Integer> moveIds = new ArrayList<Integer>();
             for (int i = 0; i < vdTasks.size(); i++) {
                 Object t = vdTasks.get(i);
                 if (intField(t, "displayId", -1) != vdId) continue;
-                int tid = intField(t, "taskId", -1);
-                Object tok = field(t, "token");
-                if (tid > 0) {
-                    mMoveRootTaskToDisplay.invoke(mAtm, tid, 0);
+                int mid = moveIdForTask(t);
+                Object tok = null;
+                try { tok = field(t, "token"); } catch (Throwable ignored) { }
+                if (mid > 0) {
+                    moveIds.add(Integer.valueOf(mid));
                     if (tok != null) movedTokens.add(tok);
                 }
             }
+            if (moveIds.isEmpty()) return;
 
-            if (!movedTokens.isEmpty() && mWindowOrganizer != null
-                    && mWctClass != null && mWctReorder != null && mApplyTransaction != null) {
+            boolean canWct = !movedTokens.isEmpty() && mWindowOrganizer != null
+                    && mWctClass != null && mApplyTransaction != null;
+
+            int movedCount = 0;
+            for (int i = 0; i < moveIds.size(); i++) {
+                execMoveTaskToDisplay(moveIds.get(i).intValue(), 0);
+                movedCount++;
+            }
+
+            boolean reordered = false;
+            if (canWct && mWctReorder != null) {
                 Object wct = mWctClass.getDeclaredConstructor().newInstance();
                 for (int i = 0; i < movedTokens.size(); i++) {
                     mWctReorder.invoke(wct, movedTokens.get(i), Boolean.FALSE);
@@ -568,10 +815,21 @@ public class VdManager implements SideTrigger.Callback, Runnable {
                     mWctReorder.invoke(wct, prevTopToken, Boolean.TRUE);
                 }
                 mApplyTransaction.invoke(mWindowOrganizer, wct);
-                Log.i(TAG, "vd-sent-to-bg count=" + movedTokens.size() + " prevTop=" + prevTopTaskId);
+                reordered = true;
+                Log.i(TAG, "vd-sent-to-bg count=" + movedTokens.size()
+                        + " prevTop=" + prevTopTaskId);
             }
-            if (prevTopTaskId > 0) {
-                focusTaskOnMainDisplay(prevTopTaskId);
+            if (!reordered && movedCount > 0 && prevTopTaskId > 0) {
+                // Fallback: bring previous Display 0 foreground task back on top
+                try {
+                    if (mStartFromRecents != null) {
+                        mStartFromRecents.invoke(mAtm, prevTopTaskId, (Object) null);
+                    }
+                } catch (Throwable ignored) { }
+                Log.i(TAG, "vd-sent-to-bg (fallback) count=" + movedCount + " prevTop=" + prevTopTaskId);
+            }
+            if (prevTopFocusId > 0) {
+                focusTaskOnMainDisplay(prevTopFocusId);
             }
         } catch (Throwable e) {
             Log.w(TAG, "sendDisplayTasksToBackground failed: " + e);
@@ -579,33 +837,41 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     }
 
     int moveTasksToMainDisplay(int vdId) {
-        int lastMoved = -1;
-        if (vdId <= 0) return lastMoved;
+        int lastMovedTaskId = -1;
+        int lastMovedFocusId = -1;
+        if (vdId <= 0) return lastMovedTaskId;
         try {
-            List<?> tasks = (List<?>) mGetTasks.invoke(mAtm, 20, false, false, vdId);
-            if (tasks == null) return lastMoved;
+            List<?> tasks = queryTasks(20, vdId);
+            if (tasks == null) return lastMovedTaskId;
             for (int i = 0; i < tasks.size(); i++) {
                 Object t = tasks.get(i);
                 if (intField(t, "displayId", -1) != vdId) continue;
+                int mid = moveIdForTask(t);
                 int tid = intField(t, "taskId", -1);
-                if (tid > 0) {
-                    mMoveRootTaskToDisplay.invoke(mAtm, tid, 0);
-                    lastMoved = tid;
+                if (mid > 0) {
+                    execMoveTaskToDisplay(mid, 0);
+                    lastMovedFocusId = mid;
+                    lastMovedTaskId = tid > 0 ? tid : mid;
                 }
             }
-            if (lastMoved > 0) {
-                focusTaskOnMainDisplay(lastMoved);
+            if (lastMovedFocusId > 0) {
+                focusTaskOnMainDisplay(lastMovedFocusId);
             }
         } catch (Throwable e) {
             Log.w(TAG, "moveTasksToMainDisplay failed: " + e);
         }
-        return lastMoved;
+        return lastMovedTaskId;
     }
 
-    void focusTaskOnMainDisplay(int taskId) {
+    void focusTaskOnMainDisplay(int focusId) {
         try {
-            if (mSetFocusedRootTask != null && taskId > 0) {
-                mSetFocusedRootTask.invoke(mAtm, taskId);
+            if (mSetFocusedRootTask != null && focusId > 0) {
+                mSetFocusedRootTask.invoke(mAtm, focusId);
+            } else if (mSetFocusedStack != null && focusId > 0) {
+                mSetFocusedStack.invoke(mAtm, focusId);
+            }
+            if (mSetFocusedTask != null && focusId > 0) {
+                mSetFocusedTask.invoke(mAtm, focusId);
             }
             if (mFocusTopTask != null) {
                 mFocusTopTask.invoke(mAtm, 0);
@@ -632,17 +898,22 @@ public class VdManager implements SideTrigger.Callback, Runnable {
     void refocusTaskOnMainDisplay(int taskId) {
         try {
             if (mStartFromRecents != null && taskId > 0) {
-                mStartFromRecents.invoke(mAtm, taskId, (Object) null);
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                opts.setLaunchDisplayId(0);
+                mStartFromRecents.invoke(mAtm, taskId, opts.toBundle());
             }
-        } catch (Throwable ignored) { }
+        } catch (Throwable e) {
+            Log.w(TAG, "startActivityFromRecents failed: " + e);
+        }
         focusTaskOnMainDisplay(taskId);
+        VdFocusKick.pulse(mCtx, mWm, mHandler);
         Log.i(TAG, "vd-post-focus taskId=" + taskId);
     }
 
     void removeTasksOnDisplay(int vdId) {
-        if (vdId <= 0) return;
+        if (vdId <= 0 || mRemoveTask == null) return;
         try {
-            List<?> tasks = (List<?>) mGetTasks.invoke(mAtm, 20, false, false, vdId);
+            List<?> tasks = queryTasks(20, vdId);
             if (tasks == null) return;
             for (int i = 0; i < tasks.size(); i++) {
                 Object t = tasks.get(i);
@@ -664,6 +935,7 @@ public class VdManager implements SideTrigger.Callback, Runnable {
             mActiveBackVdId = 0;
             mWatching = false;
             mHandler.removeCallbacks(this);
+            if (mImeWatcher != null) mImeWatcher.detach();
         }
     }
 
@@ -716,7 +988,7 @@ public class VdManager implements SideTrigger.Callback, Runnable {
             for (int i = 0; i < copy.size(); i++) {
                 VdWindow w = copy.get(i);
                 if (w.isClosed() || w.displayId() <= 0) continue;
-                List<?> tasks = (List<?>) mGetTasks.invoke(mAtm, 10, false, false, w.displayId());
+                List<?> tasks = queryTasks(10, w.displayId());
                 int count = 0;
                 if (tasks != null) {
                     for (int j = 0; j < tasks.size(); j++) {
@@ -762,6 +1034,16 @@ public class VdManager implements SideTrigger.Callback, Runnable {
             return f.getInt(null);
         } catch (Throwable e) {
             return fallback;
+        }
+    }
+
+    private static int optionalDisplayFlag(String name) {
+        try {
+            Field f = DisplayManager.class.getDeclaredField(name);
+            f.setAccessible(true);
+            return f.getInt(null);
+        } catch (Throwable e) {
+            return 0;
         }
     }
 

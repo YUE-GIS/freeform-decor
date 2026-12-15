@@ -46,12 +46,12 @@
 | 类 / 服务 | 方法 / 字段 | 用途 | 失效表现 |
 | --- | --- | --- | --- |
 | `android.app.ActivityTaskManager` | `getService()` | 获取 `IActivityTaskManager` | 小窗管理器启动失败（`VdManager.bind failed`） |
-| `IActivityTaskManager` | `getTasks(int, boolean, boolean, int)` | 枚举主屏/虚拟屏任务 | 无法“当前应用转小窗”、关闭/全屏无法迁移任务 |
-| `IActivityTaskManager` | `moveRootTaskToDisplay(int, int)` | 主屏 ↔ 虚拟屏无感迁移任务 | 无法当前应用转小窗 / 下拉全屏 / 后台保活关闭 |
+| `IActivityTaskManager` | `getTasks(...)`（自动探测 4/3/2/1 参数） | 枚举主屏/虚拟屏任务（Android 11 自动走 `getTasks(int)`） | 无法“当前应用转小窗”、关闭/全屏无法迁移任务 |
+| `IActivityTaskManager` | `moveRootTaskToDisplay` / `moveStackToDisplay` | 主屏 ↔ 虚拟屏无感迁移任务（Android 11 自动降级为 `moveStackToDisplay`） | 无法当前应用转小窗 / 下拉全屏 / 后台保活关闭 |
 | `IActivityTaskManager` | `removeTask(int)` | 保留反射（当前已尽量不调用） | 无直接影响 |
-| `IActivityTaskManager` | `setFocusedRootTask(int)` / `focusTopTask(int)` / `startActivityFromRecents(int, Bundle)` | 全屏还原与后台关闭后稳定焦点 | 全屏还原后偶尔需再点一次画面恢复焦点/倒计时 |
+| `IActivityTaskManager` | `setFocusedRootTask` / `setFocusedStack` / `setFocusedTask` / `focusTopTask` / `startActivityFromRecents` + `VdFocusKick` | 全屏还原与后台关闭后稳定窗口焦点（确保 `ViewRootImpl` 收到焦点不丢 `KEYCODE_BACK`） | 全屏还原后返回键无反应或需再点一次画面 |
 | `android.view.WindowManagerGlobal` | `getWindowManagerService()` | 获取 `IWindowManager` | `VdManager.bind failed` |
-| `IWindowManager` | `setDisplayImePolicy(int, int)` | 强制虚拟屏输入法显示在主屏（`1`） | 键盘弹在小窗内而非主屏底部 |
+| `IWindowManager` | `setDisplayImePolicy(int, int)` / `setShouldShowIme(int, boolean)` | 强制虚拟屏输入法显示在主屏（Android 11 自动降级为 `setShouldShowIme(vdId, false)`） | 键盘弹在小窗内而非主屏底部 |
 | `IWindowManager` | `setRemoveContentMode(int, int)` | 虚拟屏销毁时保留任务不杀进程 | 仅作双保险，主流程已主动迁回主屏后台 |
 | `android.window.WindowOrganizer` / `WindowContainerTransaction` | `applyTransaction` / `reorder(WindowContainerToken, boolean)` | 关闭小窗时把任务压到主屏最底层 | 关闭小窗后该应用会弹到主屏最前面 |
 | `android.hardware.input.InputManagerGlobal` | `getInstance().injectInputEvent(InputEvent, int)` + `InputEvent.setDisplayId(int)` | 多点触控与返回键注入到虚拟屏 | 小窗画面可看但无法点击/滑动 |

@@ -42,7 +42,8 @@ final class VdDelayedRelease implements Runnable {
             try { mDummySt.release(); } catch (Throwable ignored) { }
         }
         if (mTaskId > 0) {
-            mMgr.schedulePostFocus(mTaskId, 60L);
+            long postDelay = android.os.Build.VERSION.SDK_INT < 31 ? 90L : 60L;
+            mMgr.schedulePostFocus(mTaskId, postDelay);
         }
         Log.i(TAG, "vd-released-delayed taskId=" + mTaskId);
     }

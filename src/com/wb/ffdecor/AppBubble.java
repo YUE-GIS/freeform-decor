@@ -32,7 +32,7 @@ public class AppBubble extends FrameLayout implements VdWindowAnim.Target {
     }
 
     private static final String TAG = "FFDECOR";
-    private static final int TYPE_PANEL = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    private static final int TYPE_PANEL = VdWindowUtil.overlayType();
     private static final int SIZE_DP = 48;
 
     private final WindowManager mWm;

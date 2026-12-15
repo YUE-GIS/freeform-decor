@@ -7,6 +7,7 @@ final class VdBroadcastAction implements Runnable {
     static final int OP_PULL_TOP = 2;
     static final int OP_PICKER = 3;
     static final int OP_CLOSE_ALL = 4;
+    static final int OP_EXPAND = 5;
 
     private final VdManager mMgr;
     private final int mOp;
@@ -29,6 +30,8 @@ final class VdBroadcastAction implements Runnable {
             mMgr.togglePicker();
         } else if (mOp == OP_CLOSE_ALL) {
             mMgr.closeAll();
+        } else if (mOp == OP_EXPAND) {
+            mMgr.expandTopWindow();
         }
     }
 }

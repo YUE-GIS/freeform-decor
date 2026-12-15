@@ -21,6 +21,7 @@ final class ImeWatcher extends View implements View.OnApplyWindowInsetsListener 
     private final VdManager mMgr;
     private final WindowManager.LayoutParams mLp;
     private boolean mAttached;
+    private boolean mHidden;
     private int mLastImeBottom = -1;
 
     ImeWatcher(Context ctx, WindowManager wm, VdManager mgr) {
@@ -30,7 +31,7 @@ final class ImeWatcher extends View implements View.OnApplyWindowInsetsListener 
         setOnApplyWindowInsetsListener(this);
 
         mLp = new WindowManager.LayoutParams();
-        mLp.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+        mLp.type = VdWindowUtil.overlayType();
         mLp.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
@@ -48,10 +49,18 @@ final class ImeWatcher extends View implements View.OnApplyWindowInsetsListener 
     void attach() {
         if (mAttached) return;
         try {
+            setVisibility(mHidden ? GONE : VISIBLE);
             mWm.addView(this, mLp);
             mAttached = true;
         } catch (Throwable e) {
             Log.w(TAG, "ImeWatcher attach failed: " + e);
+        }
+    }
+
+    void setLockHidden(boolean hidden) {
+        mHidden = hidden;
+        if (mAttached) {
+            setVisibility(hidden ? GONE : VISIBLE);
         }
     }
 

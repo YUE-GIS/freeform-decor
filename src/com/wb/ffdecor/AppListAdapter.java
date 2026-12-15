@@ -22,12 +22,15 @@ public class AppListAdapter extends BaseAdapter {
     private final List<AppEntry> mItems;
     private final int mCellHeight;
     private final VdPrefs mPrefs;
+    private final boolean mShieldMode;
 
-    public AppListAdapter(Context ctx, List<AppEntry> items, int cellHeight, VdPrefs prefs) {
+    public AppListAdapter(Context ctx, List<AppEntry> items, int cellHeight,
+                          VdPrefs prefs, boolean shieldMode) {
         mCtx = ctx;
         mItems = items;
         mCellHeight = cellHeight;
         mPrefs = prefs;
+        mShieldMode = shieldMode;
     }
 
     @Override
@@ -95,19 +98,37 @@ public class AppListAdapter extends BaseAdapter {
         icon.setImageDrawable(e.icon);
         label.setText(e.label);
 
-        boolean pinned = mPrefs != null && mPrefs.isPinned(e.pkg);
-        boolean recent = !pinned && mPrefs != null && mPrefs.isRecent(e.pkg);
-        if (pinned || recent) {
-            GradientDrawable dot = new GradientDrawable();
-            dot.setShape(GradientDrawable.OVAL);
-            dot.setColor(pinned
-                    ? Color.argb(0xFF, 0xFF, 0xC8, 0x3D)
-                    : Color.argb(0xDD, 0x64, 0xB5, 0xF6));
-            dot.setStroke(Math.max(1, dp(1)), Color.argb(0xCC, 0x18, 0x18, 0x1E));
-            badge.setBackground(dot);
-            badge.setVisibility(View.VISIBLE);
+        if (mShieldMode) {
+            boolean shielded = mPrefs != null && mPrefs.isSensitivePkg(e.pkg);
+            icon.setAlpha(shielded ? 1.0f : 0.58f);
+            label.setAlpha(shielded ? 1.0f : 0.68f);
+            if (shielded) {
+                GradientDrawable dot = new GradientDrawable();
+                dot.setShape(GradientDrawable.OVAL);
+                dot.setColor(Color.argb(0xFF, 0x4A, 0xDE, 0x80));
+                dot.setStroke(Math.max(1, dp(1)), Color.argb(0xCC, 0x18, 0x18, 0x1E));
+                badge.setBackground(dot);
+                badge.setVisibility(View.VISIBLE);
+            } else {
+                badge.setVisibility(View.GONE);
+            }
         } else {
-            badge.setVisibility(View.GONE);
+            icon.setAlpha(1.0f);
+            label.setAlpha(1.0f);
+            boolean pinned = mPrefs != null && mPrefs.isPinned(e.pkg);
+            boolean recent = !pinned && mPrefs != null && mPrefs.isRecent(e.pkg);
+            if (pinned || recent) {
+                GradientDrawable dot = new GradientDrawable();
+                dot.setShape(GradientDrawable.OVAL);
+                dot.setColor(pinned
+                        ? Color.argb(0xFF, 0xFF, 0xC8, 0x3D)
+                        : Color.argb(0xDD, 0x64, 0xB5, 0xF6));
+                dot.setStroke(Math.max(1, dp(1)), Color.argb(0xCC, 0x18, 0x18, 0x1E));
+                badge.setBackground(dot);
+                badge.setVisibility(View.VISIBLE);
+            } else {
+                badge.setVisibility(View.GONE);
+            }
         }
         return cell;
     }

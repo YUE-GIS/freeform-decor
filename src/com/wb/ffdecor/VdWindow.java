@@ -50,7 +50,7 @@ public class VdWindow extends LinearLayout
     private static final int ANIM_ORIENT = 5;
 
     /** Layer below Notification Shade, Lock Screen, and IME, above all apps. */
-    private static final int TYPE_PANEL = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    private static final int TYPE_PANEL = VdWindowUtil.overlayType();
 
     private static final float ASPECT_H_OVER_W = 14f / 9f;
 
@@ -167,8 +167,10 @@ public class VdWindow extends LinearLayout
         mTopH = dp(TOP_BAR_DP);
         mBottomH = dp(BOTTOM_BAR_DP);
         mPullThreshold = dp(PULL_THRESHOLD_DP);
-        mNormalWidthPx = preferredPortraitWidthPx > 0 ? preferredPortraitWidthPx : dp(DEFAULT_WIDTH_DP);
-        mLandscapeWidthPx = dp(LANDSCAPE_WIDTH_DP);
+        boolean shortScreen = ((float) Math.max(dw, dh) / (float) Math.max(1, mPhysShort)) < 1.85f;
+        int defaultW = dp(shortScreen ? 196 : DEFAULT_WIDTH_DP);
+        mNormalWidthPx = preferredPortraitWidthPx > 0 ? preferredPortraitWidthPx : defaultW;
+        mLandscapeWidthPx = dp(shortScreen ? 284 : LANDSCAPE_WIDTH_DP);
 
         setOrientation(VERTICAL);
         GradientDrawable cardBg = new GradientDrawable();
@@ -608,7 +610,8 @@ public class VdWindow extends LinearLayout
         if (movedTaskId > 0) {
             mMgr.scheduleFastFocus(movedTaskId, 90L);
         }
-        mMgr.scheduleDelayedRelease(movedTaskId, vd, dummySurface, dummySt, 520L);
+        long releaseDelay = android.os.Build.VERSION.SDK_INT < 31 ? 160L : 520L;
+        mMgr.scheduleDelayedRelease(movedTaskId, vd, dummySurface, dummySt, releaseDelay);
 
         if (mAttached) {
             mTopBar.animate().alpha(0f).setDuration(80).start();

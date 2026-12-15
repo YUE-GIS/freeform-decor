@@ -5,6 +5,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -29,17 +30,21 @@ public class PickerOverlay extends FrameLayout
         View.OnClickListener {
 
     private static final String TAG = "FFDECOR";
-    private static final int TYPE_PANEL = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    private static final int TYPE_PANEL = VdWindowUtil.overlayType();
 
     private final VdManager mVdMgr;
     private final WindowManager mWm;
     private final LinearLayout mCard;
     private final GridView mGrid;
     private final TextView mPullBtn;
+    private final GradientDrawable mPullBtnBg;
     private final TextView mHint;
+    private final TextView mShieldBtn;
+    private final GradientDrawable mShieldBtnBg;
     private final WindowManager.LayoutParams mLp;
     private final boolean mOnRight;
     private List<AppEntry> mRawItems;
+    private boolean mShieldMode;
     private boolean mShown;
     private boolean mHiding;
 
@@ -60,7 +65,10 @@ public class PickerOverlay extends FrameLayout
         mCard.setElevation(dp(12));
         mCard.setPadding(dp(10), dp(10), dp(10), dp(8));
 
-        mPullBtn = buildPullButton(ctx);
+        mPullBtnBg = new GradientDrawable();
+        mPullBtnBg.setColor(Color.argb(0xFF, 0x33, 0x5C, 0xA8));
+        mPullBtnBg.setCornerRadius(dp(12));
+        mPullBtn = buildPullButton(ctx, mPullBtnBg);
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(36));
         btnLp.bottomMargin = dp(8);
@@ -76,15 +84,43 @@ public class PickerOverlay extends FrameLayout
         mCard.addView(mGrid, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
+        LinearLayout footer = new LinearLayout(ctx);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        footerLp.topMargin = dp(5);
+
         mHint = new TextView(ctx);
         mHint.setText("\u957f\u6309\u56fe\u6807\u53ef\u7f6e\u9876\u5e38\u7528");
-        mHint.setTextColor(Color.argb(0x78, 0xFF, 0xFF, 0xFF));
+        mHint.setTextColor(Color.argb(0x88, 0xFF, 0xFF, 0xFF));
         mHint.setTextSize(9.5f);
-        mHint.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        hintLp.topMargin = dp(4);
-        mCard.addView(mHint, hintLp);
+        mHint.setSingleLine(true);
+        mHint.setGravity(Build.VERSION.SDK_INT < 31 ? (Gravity.LEFT | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
+        footer.addView(mHint, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (Build.VERSION.SDK_INT < 31) {
+            mShieldBtnBg = new GradientDrawable();
+            mShieldBtnBg.setColor(Color.argb(0x33, 0xFF, 0xFF, 0xFF));
+            mShieldBtnBg.setCornerRadius(dp(9));
+            mShieldBtn = new TextView(ctx);
+            mShieldBtn.setText("\u907f\u8ba9");
+            mShieldBtn.setTextColor(Color.argb(0xE0, 0xFF, 0xFF, 0xFF));
+            mShieldBtn.setTextSize(10f);
+            mShieldBtn.setGravity(Gravity.CENTER);
+            mShieldBtn.setPadding(dp(8), dp(2), dp(8), dp(2));
+            mShieldBtn.setBackground(mShieldBtnBg);
+            mShieldBtn.setClickable(true);
+            mShieldBtn.setOnClickListener(this);
+            LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            sLp.leftMargin = dp(6);
+            footer.addView(mShieldBtn, sLp);
+        } else {
+            mShieldBtn = null;
+            mShieldBtnBg = null;
+        }
+        mCard.addView(footer, footerLp);
 
         Rect maxB = mWm.getMaximumWindowMetrics().getBounds();
         int dw = maxB.width();
@@ -113,15 +149,12 @@ public class PickerOverlay extends FrameLayout
         VdWindowUtil.setTrustedOverlay(mLp);
     }
 
-    private TextView buildPullButton(Context ctx) {
+    private TextView buildPullButton(Context ctx, GradientDrawable bg) {
         TextView btn = new TextView(ctx);
         btn.setText("\u5f53\u524d\u5e94\u7528\u8f6c\u5c0f\u7a97");
         btn.setTextColor(Color.WHITE);
         btn.setTextSize(13f);
         btn.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(0xFF, 0x33, 0x5C, 0xA8));
-        bg.setCornerRadius(dp(12));
         btn.setBackground(bg);
         btn.setClickable(true);
         btn.setOnClickListener(this);
@@ -137,8 +170,37 @@ public class PickerOverlay extends FrameLayout
     private void refreshSortedGrid() {
         if (mRawItems == null) return;
         VdPrefs prefs = mVdMgr.prefs();
-        List<AppEntry> sorted = prefs != null ? prefs.sortApps(mRawItems) : mRawItems;
-        mGrid.setAdapter(new AppListAdapter(getContext(), sorted, dp(64), prefs));
+        List<AppEntry> sorted;
+        if (prefs == null) {
+            sorted = mRawItems;
+        } else if (mShieldMode) {
+            sorted = prefs.sortForShieldMode(mRawItems);
+        } else {
+            sorted = prefs.sortApps(mRawItems);
+        }
+        mGrid.setAdapter(new AppListAdapter(getContext(), sorted, dp(64), prefs, mShieldMode));
+    }
+
+    private void setShieldMode(boolean enabled) {
+        mShieldMode = enabled;
+        if (mShieldMode) {
+            mPullBtn.setText("\u907f\u8ba9\u5f53\u524d\u5e94\u7528");
+            mPullBtnBg.setColor(Color.argb(0xFF, 0x2E, 0x7D, 0x5B));
+            mHint.setText("\u70b9\u9009\u9700\u81ea\u52a8\u9690\u85cf\u60ac\u6d6e\u7a97\u7684\u5e94\u7528");
+            if (mShieldBtn != null) {
+                mShieldBtn.setText("\u5b8c\u6210");
+                mShieldBtnBg.setColor(Color.argb(0xFF, 0x2E, 0x7D, 0x5B));
+            }
+        } else {
+            mPullBtn.setText("\u5f53\u524d\u5e94\u7528\u8f6c\u5c0f\u7a97");
+            mPullBtnBg.setColor(Color.argb(0xFF, 0x33, 0x5C, 0xA8));
+            mHint.setText("\u957f\u6309\u56fe\u6807\u53ef\u7f6e\u9876\u5e38\u7528");
+            if (mShieldBtn != null) {
+                mShieldBtn.setText("\u907f\u8ba9");
+                mShieldBtnBg.setColor(Color.argb(0x33, 0xFF, 0xFF, 0xFF));
+            }
+        }
+        refreshSortedGrid();
     }
 
     public void show() {
@@ -179,9 +241,23 @@ public class PickerOverlay extends FrameLayout
 
     @Override
     public void onClick(View v) {
+        if (v == mShieldBtn) {
+            setShieldMode(!mShieldMode);
+            return;
+        }
         if (v == mPullBtn) {
-            hide();
-            mVdMgr.pullForegroundApp();
+            if (mShieldMode) {
+                String added = mVdMgr.shieldForegroundApp();
+                if (added != null) {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                    hide();
+                } else {
+                    mHint.setText("\u5f53\u524d\u5728\u684c\u9762\uff0c\u8bf7\u5148\u6253\u5f00\u76ee\u6807\u5e94\u7528");
+                }
+            } else {
+                hide();
+                mVdMgr.pullForegroundApp();
+            }
         }
     }
 
@@ -204,14 +280,27 @@ public class PickerOverlay extends FrameLayout
     @Override
     public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
         Object o = mGrid.getAdapter().getItem(position);
-        hide();
-        if (o instanceof AppEntry) {
-            mVdMgr.openApp(((AppEntry) o).pkg);
+        if (!(o instanceof AppEntry)) return;
+        AppEntry entry = (AppEntry) o;
+        if (mShieldMode) {
+            VdPrefs prefs = mVdMgr.prefs();
+            if (prefs == null) return;
+            boolean added = prefs.toggleSensitivePkg(entry.pkg);
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            mHint.setText(added
+                    ? ("\u5df2\u52a0\u5165\u907f\u8ba9\uff1a" + entry.label)
+                    : ("\u5df2\u79fb\u9664\u907f\u8ba9\uff1a" + entry.label));
+            refreshSortedGrid();
+            Log.i(TAG, "api30-shield-toggle=" + added + " pkg=" + entry.pkg);
+            return;
         }
+        hide();
+        mVdMgr.openApp(entry.pkg);
     }
 
     @Override
     public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+        if (mShieldMode) return false;
         Object o = mGrid.getAdapter().getItem(position);
         if (!(o instanceof AppEntry)) return false;
         AppEntry entry = (AppEntry) o;

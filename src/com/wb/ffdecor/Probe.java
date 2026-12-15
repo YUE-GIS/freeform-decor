@@ -3,6 +3,7 @@ package com.wb.ffdecor;
 import android.content.Context;
 import android.content.IntentFilter;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 
@@ -70,9 +71,14 @@ public class Probe implements IXposedHookLoadPackage, Runnable {
     private void listen() {
         try {
             IntentFilter f = new IntentFilter(ACTION_DUMP);
-            mContext.registerReceiver(new DumpReceiver(this, mVdMgr), f,
-                    "android.permission.DUMP", null, Context.RECEIVER_EXPORTED);
-            Log.i(TAG, "receiver registered (DUMP-protected)");
+            DumpReceiver r = new DumpReceiver(this, mVdMgr);
+            if (Build.VERSION.SDK_INT >= 33) {
+                mContext.registerReceiver(r, f, "android.permission.DUMP", null,
+                        Context.RECEIVER_EXPORTED);
+            } else {
+                mContext.registerReceiver(r, f, "android.permission.DUMP", null);
+            }
+            Log.i(TAG, "receiver registered (DUMP-protected, sdk=" + Build.VERSION.SDK_INT + ")");
         } catch (Throwable e) {
             Log.w(TAG, "registerReceiver failed: " + e);
         }
@@ -186,9 +192,11 @@ public class Probe implements IXposedHookLoadPackage, Runnable {
     }
 
     private void listMethods(Class<?> c, String label, String filter) {
-        String[] want = {"resizeTask", "removeTask", "setTaskWindowingMode", "getTaskBounds",
-                "startActivityFromRecents", "setTaskResizeable", "moveTaskToRootTask",
-                "registerTaskStackListener", "unregisterTaskStackListener", "moveRootTaskToDisplay"};
+        String[] want = {"getTasks", "resizeTask", "removeTask", "setTaskWindowingMode",
+                "getTaskBounds", "startActivityFromRecents", "setTaskResizeable",
+                "moveTaskToRootTask", "registerTaskStackListener", "unregisterTaskStackListener",
+                "moveRootTaskToDisplay", "moveStackToDisplay", "setFocusedRootTask",
+                "setFocusedStack", "focusTopTask"};
         for (String name : want) {
             for (Method m : c.getMethods()) {
                 if (!m.getName().equals(name)) continue;

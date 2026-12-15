@@ -47,6 +47,10 @@ public class DumpReceiver extends BroadcastReceiver {
                 mMain.post(new VdBroadcastAction(mVdMgr, VdBroadcastAction.OP_CLOSE_ALL, null));
                 return;
             }
+            if (intent.getBooleanExtra("vd_expand", false) && mVdMgr != null) {
+                mMain.post(new VdBroadcastAction(mVdMgr, VdBroadcastAction.OP_EXPAND, null));
+                return;
+            }
             String vdTest = intent.getStringExtra("vd_test");
             if (vdTest != null && !vdTest.isEmpty()) {
                 Thread t = new Thread(new VdLaunchTask(context, vdTest), "ffdecor-vdtest");

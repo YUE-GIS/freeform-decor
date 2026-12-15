@@ -4,17 +4,25 @@ package com.wb.ffdecor;
 final class VdDeferredMove implements Runnable {
 
     private final VdManager mMgr;
-    private final int mTaskId;
+    private final VdWindow mWin;
+    private final int mMoveId;
     private final int mDisplayId;
+    private final int mBelowTaskId;
+    private final boolean mBelowIsHome;
 
-    VdDeferredMove(VdManager mgr, int taskId, int displayId) {
+    VdDeferredMove(VdManager mgr, VdWindow win, int moveId, int displayId,
+                   int belowTaskId, boolean belowIsHome) {
         mMgr = mgr;
-        mTaskId = taskId;
+        mWin = win;
+        mMoveId = moveId;
         mDisplayId = displayId;
+        mBelowTaskId = belowTaskId;
+        mBelowIsHome = belowIsHome;
     }
 
     @Override
     public void run() {
-        mMgr.execMoveTaskToDisplay(mTaskId, mDisplayId);
+        if (mWin != null && mWin.isClosed()) return;
+        mMgr.execPullMoveToDisplay(mMoveId, mDisplayId, mBelowTaskId, mBelowIsHome);
     }
 }
