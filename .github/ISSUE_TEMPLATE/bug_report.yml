@@ -1,0 +1,58 @@
+name: Bug Report / 问题反馈
+description: Report a bug or compatibility issue (AOSP / Pixel Android 11-16) / 反馈 Bug 或兼容问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **维护说明 / Maintainer Note**
+        > 作者手头仅有 **Pixel 8 (Android 16)** 与 **OnePlus 3 (Android 11 / AOSP)** 两台测试机。
+        > - 优先支持 **Pixel / 类原生 AOSP (Android 11–16)**；
+        > - 国产深度定制 ROM（MIUI / HyperOS / ColorOS / OneUI 等）因无真机环境可能无法复现，欢迎自行 Fork 适配并提交 PR。
+        > - **请务必附上 `FFDECOR` 探针日志**，缺少日志的反馈可能无法定位。
+
+  - type: input
+    id: device
+    attributes:
+      label: 机型与系统 / Device & ROM
+      description: 填写手机型号、ROM 名称与 Android 版本
+      placeholder: 例如：Pixel 8 / Android 16 (CP1A...) 或 LineageOS 21 / Android 14
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 环境自检 / Pre-flight Check
+      options:
+        - label: 已在 LSPosed 中勾选「系统界面 (com.android.systemui)」并重启手机 / Checked SystemUI in LSPosed and rebooted
+          required: true
+        - label: 已在 LSPosed 中勾选「系统框架 (android)」（防切小窗重载需要） / Checked System Framework (android)
+          required: false
+        - label: 当前为类原生 AOSP / Pixel 系统（非 MIUI / HyperOS / ColorOS / OneUI） / Running AOSP or Pixel ROM
+          required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      description: 简述发生了什么，以及如何复现
+      placeholder: |
+        1. 从侧边条打开 xxx 应用
+        2. 执行 xxx 操作
+        3. 预期结果 vs 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 探针与运行日志 / Probe & Logcat Output
+      description: |
+        连接电脑在复现问题后执行以下命令，把完整输出粘贴在下方：
+        `adb shell am broadcast -a com.wb.ffdecor.DUMP`
+        `adb logcat -d -v time -s FFDECOR:* FFDECOR_SYS:*`
+      render: shell
+    validations:
+      required: true
